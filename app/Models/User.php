@@ -24,8 +24,8 @@ class User extends Authenticatable
     {
         return [
             'email_verified_at' => 'datetime',
-           'password' => 'hashed',     // Laravel hashes the password automatically when saving
-            // Chapter 4: add  'phone' => 'encrypted',
+            'password' => 'hashed',     // Laravel hashes the password automatically when saving
+            'phone' => 'encrypted',      // Chapter 4: stored encrypted in the database, readable through the model
         ];
     }
 
@@ -48,5 +48,10 @@ class User extends Authenticatable
     public function wallet(): HasOne
     {
         return $this->hasOne(Wallet::class);
+    }
+
+    public function comments(): HasMany
+    {
+        return $this->hasMany(Comment::class);
     }
 }

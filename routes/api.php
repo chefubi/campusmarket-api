@@ -31,11 +31,17 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/orders', [OrderController::class, 'index']);
     Route::get('/orders/sales', [OrderController::class, 'sales']);      // keep before /orders/{order}
-    Route::post('/orders', [OrderController::class, 'store']);
-    Route::post('/orders/{order}/pay', [OrderController::class, 'pay']);
+    Route::post('/orders', [OrderController::class, 'store'])->middleware('throttle:sensitive');
+    Route::post('/orders/{order}/pay', [OrderController::class, 'pay'])->middleware('throttle:sensitive');
+    Route::post('/orders/{order}/pickup', [OrderController::class, 'pickup'])->middleware('throttle:sensitive');
 
     Route::get('/wallet', [WalletController::class, 'show']);
-    Route::post('/wallet/deposit', [WalletController::class, 'deposit']);
+    Route::post('/wallet/deposit', [WalletController::class, 'deposit'])->middleware('throttle:sensitive');
 
+    // ---- ADMIN routes (each method also checks UserPolicy) ----
     Route::get('/admin/overview', [AdminController::class, 'overview']);
+    Route::get('/admin/security', [AdminController::class, 'security']);
+    Route::delete('/admin/lockouts/{lockout}', [AdminController::class, 'releaseLockout']);
+    Route::patch('/admin/users/{user}/role', [AdminController::class, 'changeRole']);
+    Route::patch('/admin/users/{user}/status', [AdminController::class, 'changeStatus']);
 });
