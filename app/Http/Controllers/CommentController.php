@@ -2,28 +2,29 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\StoreCommentRequest;
+use App\Http\Resources\CommentResource;
+use App\Models\Comment;
 use App\Models\Listing;
-use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 
 class CommentController extends Controller
 {
-    // GET /api/listings/{listing}/comments (public)
     public function index(Listing $listing)
     {
-        return $listing->comments()->with('user:id,name')->latest()->get();
+        Gate::authorize('view', $listing);
+
+        return CommentResource::collection($listing->comments()->with('user:id,name')->latest()->get());
     }
 
-    // POST /api/listings/{listing}/comments (logged in)
-    public function store(Request $request, Listing $listing)
+    public function store(StoreCommentRequest $request, Listing $listing)
     {
-        $data = $request->validate([
-            'body' => ['required', 'string', 'min:1', 'max:500'],
-        ]);
+        Gate::authorize('create', Comment::class);
 
-        $comment = $listing->comments()->make(['body' => $data['body']]);
-        $comment->user_id = $request->user()->id;      // the author comes from the session, not from the request
+        $comment = $listing->comments()->make(['body' => $request->validated()['body']]);
+        $comment->user_id = $request->user()->id;
         $comment->save();
 
-        return response()->json($comment->load('user:id,name'), 201);
+        return (new CommentResource($comment->load('user:id,name')))->response()->setStatusCode(201);
     }
 }

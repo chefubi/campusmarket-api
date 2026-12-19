@@ -8,6 +8,6 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('/', fn () => response()->json(['app' => 'CampusMarket API', 'status' => 'ok']));
 
-Route::post('/register', [AuthController::class, 'register']);
-Route::post('/login', [AuthController::class, 'login']);                       // Chapter 3: add ->middleware('throttle:login')
+Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:sensitive');
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth');

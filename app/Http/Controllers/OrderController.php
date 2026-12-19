@@ -2,60 +2,67 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\PickupRequest;
+use App\Http\Requests\StoreOrderRequest;
+use App\Http\Resources\OrderResource;
 use App\Models\Listing;
 use App\Models\Order;
 use App\Models\WalletTransaction;
+use App\Support\Audit;
+use App\Support\PickupCode;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 class OrderController extends Controller
 {
-    // GET /api/orders : orders I placed as a buyer
     public function index(Request $request)
     {
-        return Order::where('buyer_id', $request->user()->id)
-            ->with('listing.user:id,name')
-            ->latest()
-            ->get();
+        Gate::authorize('viewAny', Order::class);
+
+        return OrderResource::collection(
+            Order::where('buyer_id', $request->user()->id)
+                ->with('listing.user:id,name')
+                ->latest()
+                ->get()
+        );
     }
 
-    // GET /api/orders/sales : orders other students placed on MY listings
     public function sales(Request $request)
     {
-        return Order::whereHas('listing', fn ($q) => $q->where('user_id', $request->user()->id))
-            ->with(['listing:id,title,price', 'buyer:id,name'])
-            ->latest()
-            ->get();
+        Gate::authorize('viewAny', Order::class);
+
+        return OrderResource::collection(
+            Order::whereHas('listing', fn ($q) => $q->where('user_id', $request->user()->id))
+                ->with(['listing', 'buyer:id,name'])
+                ->latest()
+                ->get()
+        );
     }
 
-    // POST /api/orders {listing_id} : place an order (starts "pending")
-    public function store(Request $request)
+    public function store(StoreOrderRequest $request)
     {
-        $data = $request->validate([
-            'listing_id' => ['required', 'integer', 'exists:listings,id'],
-        ]);
+        Gate::authorize('create', Order::class);
 
-        $listing = Listing::findOrFail($data['listing_id']);
-
-        abort_if($listing->status !== 'available', 422, 'This item is no longer available.');
-        abort_if($listing->user_id === $request->user()->id, 422, 'You cannot buy your own item.');
+        $listing = Listing::findOrFail($request->validated()['listing_id']);
 
         $order = Order::create([
             'buyer_id'   => $request->user()->id,
             'listing_id' => $listing->id,
-            'amount'     => $listing->price,      // the price comes from the database, never from the client
+            'amount'     => $listing->price,   // price comes from the database
             'status'     => 'pending',
         ]);
 
-        return response()->json($order->load('listing.user:id,name'), 201);
+        Audit::log('order.created', $request->user(), $order, ['amount' => $order->amount]);
+
+        return (new OrderResource($order->load('listing.user:id,name')))->response()->setStatusCode(201);
     }
 
-    // POST /api/orders/{order}/pay : pay from my wallet
     public function pay(Request $request, Order $order)
     {
         $buyer = $request->user();
 
-        abort_unless($order->buyer_id === $buyer->id, 403);
+        Gate::authorize('pay', $order);   // buyer only: seller -> 403, stranger -> 404
         abort_if($order->status !== 'pending', 422, 'This order is not waiting for payment.');
 
         $buyerWallet = $buyer->wallet;
@@ -64,9 +71,7 @@ class OrderController extends Controller
         $listing = $order->listing;
         $sellerWallet = $listing->user->wallet;
 
-        // A transaction = all steps succeed together, or none of them happen.
-        // NOTE for Chapter 6: this version has a race condition (two requests at the
-        // same moment can spend the same balance). We will fix it there.
+        // Chapter 6 fixes the race condition in this block.
         DB::transaction(function () use ($order, $listing, $buyerWallet, $sellerWallet) {
             $buyerWallet->decrement('balance', $order->amount);
             $sellerWallet->increment('balance', $order->amount);
@@ -91,9 +96,30 @@ class OrderController extends Controller
             $listing->save();
         });
 
-        return response()->json([
-            'order'   => $order->fresh()->load('listing.user:id,name'),
+        Audit::log('order.paid', $buyer, $order, ['amount' => $order->amount]);
+
+        return [
+            'order'   => (new OrderResource($order->fresh()->load('listing.user:id,name')))->resolve(),
             'balance' => (int) $buyerWallet->fresh()->balance,
-        ]);
+        ];
+    }
+
+    // POST /api/orders/{order}/pickup {code} : the SELLER types the code the buyer shows him.
+    public function pickup(PickupRequest $request, Order $order)
+    {
+        Gate::authorize('confirmPickup', $order);   // seller only (also checked in PickupRequest)
+
+        abort_if($order->status !== 'paid', 422, 'This order is not waiting for pickup.');
+
+        if (! PickupCode::matches($order, $request->validated()['code'])) {
+            Audit::log('order.pickup_failed', $request->user(), $order);   // the wrong code is NOT stored
+
+            return response()->json(['message' => 'The code is not valid.'], 422);
+        }
+
+        $order->update(['status' => 'completed']);
+        Audit::log('order.pickup_confirmed', $request->user(), $order);
+
+        return new OrderResource($order->load(['listing', 'buyer:id,name']));
     }
 }

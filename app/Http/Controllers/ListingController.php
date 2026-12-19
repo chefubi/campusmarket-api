@@ -2,99 +2,103 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\StoreListingRequest;
+use App\Http\Requests\UpdateListingRequest;
+use App\Http\Resources\ListingResource;
 use App\Models\Listing;
+use App\Support\Audit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class ListingController extends Controller
 {
-    // GET /api/listings?q=laptop&category_id=2 (public)
     public function index(Request $request)
     {
-        $query = Listing::with(['user:id,name', 'category:id,name'])->latest();
+        Gate::authorize('viewAny', Listing::class);
 
-        if ($request->filled('q')) {
-            $query->where('title', 'like', '%' . $request->query('q') . '%');   // safe: Laravel binds the value
-        }
-        if ($request->filled('category_id')) {
-            $query->where('category_id', $request->query('category_id'));
-        }
-
-        return $query->paginate(12);
-    }
-
-    // GET /api/listings/{listing} (public)
-    public function show(Listing $listing)
-    {
-        return $listing->load(['user:id,name', 'category:id,name']);
-    }
-
-    // POST /api/listings (logged in)
-    public function store(Request $request)
-    {
-        $data = $request->validate([
-            'title'       => ['required', 'string', 'min:3', 'max:120'],
-            'description' => ['required', 'string', 'max:2000'],
-            'price'       => ['required', 'integer', 'between:100,5000000'],
-            'category_id' => ['required', 'integer', 'exists:categories,id'],
-            'image'       => ['nullable', 'image', 'mimes:jpg,jpeg,png', 'max:2048'],
-            'image_url'   => ['nullable', 'url', 'max:500'],   // external call: fetch a picture from a web address
+        // Query-string parameters are input too: validate them.
+        $filters = $request->validate([
+            'q'           => ['nullable', 'string', 'max:100'],
+            'category_id' => ['nullable', 'integer', 'exists:categories,id'],
+            'page'        => ['nullable', 'integer', 'min:1'],
         ]);
 
-        $path = $this->storeImage($request);
+        $query = Listing::with(['user:id,name', 'category:id,name'])->latest();
+
+        if (! empty($filters['q'])) {
+            // % and _ typed by the user are searched literally, not used as wildcards.
+            // "!" is the escape character (works the same in MySQL and in the SQLite used by the tests).
+            $term = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $filters['q']);
+            $query->whereRaw("title LIKE ? ESCAPE '!'", ['%' . $term . '%']);
+        }
+        if (! empty($filters['category_id'])) {
+            $query->where('category_id', $filters['category_id']);
+        }
+
+        $page = $query->paginate(12);
+        $page->through(fn ($listing) => (new ListingResource($listing))->resolve());
+
+        return $page;   // JSON keeps the same shape: data, last_page, ...
+    }
+
+    public function show(Listing $listing)
+    {
+        Gate::authorize('view', $listing);
+
+        return new ListingResource($listing->load(['user:id,name', 'category:id,name']));
+    }
+
+    public function store(StoreListingRequest $request)
+    {
+        Gate::authorize('create', Listing::class);
+
+        $data = $request->validated();
 
         $listing = $request->user()->listings()->create([
             'title'       => $data['title'],
             'description' => $data['description'],
             'price'       => $data['price'],
             'category_id' => $data['category_id'],
-            'image_path'  => $path,
+            'image_path'  => $this->storeImage($request),
         ]);
 
-        return response()->json($listing->load(['user:id,name', 'category:id,name']), 201);
+        Audit::log('listing.created', $request->user(), $listing, ['price' => $listing->price]);
+
+        return (new ListingResource($listing->load(['user:id,name', 'category:id,name'])))
+            ->response()->setStatusCode(201);
     }
 
-    // PUT /api/listings/{listing} (owner only)
-    public function update(Request $request, Listing $listing)
+    public function update(UpdateListingRequest $request, Listing $listing)
     {
-        // Simple ownership check. Chapter 3 replaces it with a Policy.
-        abort_unless($listing->user_id === $request->user()->id, 403);
+        Gate::authorize('update', $listing);   // ListingPolicy::update (owner only)
 
-        $data = $request->validate([
-            'title'       => ['required', 'string', 'min:3', 'max:120'],
-            'description' => ['required', 'string', 'max:2000'],
-            'price'       => ['required', 'integer', 'between:100,5000000'],
-            'category_id' => ['required', 'integer', 'exists:categories,id'],
-        ]);
+        $listing->update($request->validated());
 
-        $listing->update($data);
+        Audit::log('listing.updated', $request->user(), $listing, ['fields' => array_keys($request->validated())]);
 
-        return $listing->load(['user:id,name', 'category:id,name']);
+        return new ListingResource($listing->load(['user:id,name', 'category:id,name']));
     }
 
-    // DELETE /api/listings/{listing} (owner or admin)
     public function destroy(Request $request, Listing $listing)
     {
-        abort_unless(
-            $listing->user_id === $request->user()->id || $request->user()->isAdmin(),
-            403
-        );
+        Gate::authorize('delete', $listing);   // owner or admin
 
         if ($listing->image_path) {
             Storage::disk('public')->delete($listing->image_path);
         }
+        Audit::log('listing.deleted', $request->user(), $listing, ['title' => $listing->title]);   // before delete, so the id still exists
         $listing->delete();
 
         return response()->noContent();
     }
 
-    // Saves the uploaded picture (or one fetched from a URL) under a random name.
     private function storeImage(Request $request): ?string
     {
         if ($request->hasFile('image')) {
-            return $request->file('image')->store('listings', 'public');   // random file name
+            return $request->file('image')->store('listings', 'public');
         }
 
         if ($request->filled('image_url')) {
