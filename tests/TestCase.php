@@ -5,11 +5,25 @@ namespace Tests;
 use App\Models\Category;
 use App\Models\Listing;
 use App\Models\User;
+use Illuminate\Contracts\Auth\Authenticatable as UserContract;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
+use Laravel\Sanctum\TransientToken;
 use RuntimeException;
 
 abstract class TestCase extends BaseTestCase
 {
+    // A real browser login gives the user a Sanctum TransientToken. Without it, the second actingAs() of a
+    // test (after an auth:sanctum request) hands the guard a user with NO token, and the "abilities" middleware
+    // answers 401. This makes every actingAs() behave like the cookie login of the React app.
+    public function actingAs(UserContract $user, $guard = null)
+    {
+        if (method_exists($user, 'withAccessToken')) {
+            $user->withAccessToken(new TransientToken);
+        }
+
+        return parent::actingAs($user, $guard);
+    }
+
     // SAFETY: RefreshDatabase wipes the database. Refuse to run unless it is SQLite (in memory),
     // so the tests can never erase the real MySQL database "campusmarket".
     protected function refreshApplication(): void

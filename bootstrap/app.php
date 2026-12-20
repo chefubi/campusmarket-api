@@ -22,6 +22,17 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->statefulApi();     // cookie login for the React app
+
+        // Chapter 6: security headers on every response
+        $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
+
+        // Chapter 7: names used in routes/api.php
+        $middleware->alias([
+            'abilities'    => \Laravel\Sanctum\Http\Middleware\CheckAbilities::class,
+            'ability'      => \Laravel\Sanctum\Http\Middleware\CheckForAnyAbility::class,
+            'session.only' => \App\Http\Middleware\SessionOnly::class,
+        ]);
+        $middleware->append(\App\Http\Middleware\LimitRequestSize::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
 

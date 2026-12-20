@@ -27,7 +27,7 @@ class StoreListingRequest extends StrictFormRequest
             'price'       => ['required', 'integer', 'between:100,5000000'],
             'category_id' => ['required', 'integer', 'exists:categories,id'],
             'image'       => ['nullable', 'image', 'mimes:jpg,jpeg,png', 'max:2048'],
-            'image_url'   => ['nullable', 'url:http,https', 'max:500'],
+            'image_url'   => ['nullable', 'url:https', 'max:500'],
         ];
     }
 

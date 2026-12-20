@@ -37,11 +37,11 @@ class CryptoAndPickupTest extends TestCase
     {
         [$seller, $buyer, $order] = $this->paidOrder();
 
-        $this->actingAs($buyer)->getJson('/api/orders')
+        $this->actingAs($buyer)->getJson('/api/v1/orders')
             ->assertOk()
             ->assertJsonPath('0.pickup_code', PickupCode::display(PickupCode::forOrder($order)));
 
-        $this->actingAs($seller)->getJson('/api/orders/sales')
+        $this->actingAs($seller)->getJson('/api/v1/orders/sales')
             ->assertOk()
             ->assertJsonMissingPath('0.pickup_code');
     }
@@ -51,7 +51,7 @@ class CryptoAndPickupTest extends TestCase
         [$seller, , $order] = $this->paidOrder();
         $typed = strtolower(PickupCode::display(PickupCode::forOrder($order)));
 
-        $this->actingAs($seller)->postJson("/api/orders/{$order->id}/pickup", ['code' => $typed])->assertOk();
+        $this->actingAs($seller)->postJson("/api/v1/orders/{$order->id}/pickup", ['code' => $typed])->assertOk();
 
         $this->assertSame('completed', $order->fresh()->status);
     }
@@ -62,7 +62,7 @@ class CryptoAndPickupTest extends TestCase
         $code = PickupCode::forOrder($order);
         $tampered = substr($code, 0, -1) . ($code[11] === 'A' ? 'B' : 'A');
 
-        $this->actingAs($seller)->postJson("/api/orders/{$order->id}/pickup", ['code' => $tampered])->assertStatus(422);
+        $this->actingAs($seller)->postJson("/api/v1/orders/{$order->id}/pickup", ['code' => $tampered])->assertStatus(422);
         $this->assertSame('paid', $order->fresh()->status);
     }
 
@@ -71,7 +71,7 @@ class CryptoAndPickupTest extends TestCase
         [$seller, , $order] = $this->paidOrder();
         $other = PickupCode::compute($order->id + 1, $order->buyer_id, $order->listing_id);
 
-        $this->actingAs($seller)->postJson("/api/orders/{$order->id}/pickup", ['code' => $other])->assertStatus(422);
+        $this->actingAs($seller)->postJson("/api/v1/orders/{$order->id}/pickup", ['code' => $other])->assertStatus(422);
     }
 
     public function test_buyer_gets_403_and_stranger_gets_404_on_pickup(): void
@@ -80,7 +80,7 @@ class CryptoAndPickupTest extends TestCase
         $stranger = $this->makeUser();
         $code = PickupCode::forOrder($order);
 
-        $this->actingAs($buyer)->postJson("/api/orders/{$order->id}/pickup", ['code' => $code])->assertStatus(403);
-        $this->actingAs($stranger)->postJson("/api/orders/{$order->id}/pickup", ['code' => $code])->assertStatus(404);
+        $this->actingAs($buyer)->postJson("/api/v1/orders/{$order->id}/pickup", ['code' => $code])->assertStatus(403);
+        $this->actingAs($stranger)->postJson("/api/v1/orders/{$order->id}/pickup", ['code' => $code])->assertStatus(404);
     }
 }

@@ -31,9 +31,9 @@ class AuditLogTest extends TestCase
         $user = $this->makeUser();
         $category = $this->makeCategory();
 
-        $id = $this->actingAs($user)->postJson('/api/listings', $this->listingPayload($category->id))
+        $id = $this->actingAs($user)->postJson('/api/v1/listings', $this->listingPayload($category->id))
             ->assertStatus(201)->json('id');
-        $this->actingAs($user)->deleteJson("/api/listings/{$id}")->assertStatus(204);
+        $this->actingAs($user)->deleteJson("/api/v1/listings/{$id}")->assertStatus(204);
 
         $this->assertDatabaseHas('audit_logs', ['action' => 'listing.created', 'user_id' => $user->id, 'subject_id' => $id]);
         $this->assertDatabaseHas('audit_logs', ['action' => 'listing.deleted', 'user_id' => $user->id, 'subject_id' => $id]);
@@ -44,8 +44,8 @@ class AuditLogTest extends TestCase
         $admin = $this->makeUser(['role' => 'admin']);
         $member = $this->makeUser([], 0);
 
-        $this->actingAs($admin)->patchJson("/api/admin/users/{$member->id}/role", ['role' => 'admin'])->assertOk();
-        $this->actingAs($member)->postJson('/api/wallet/deposit', ['amount' => 5000])->assertOk();
+        $this->actingAs($admin)->patchJson("/api/v1/admin/users/{$member->id}/role", ['role' => 'admin'])->assertOk();
+        $this->actingAs($member)->postJson('/api/v1/wallet/deposit', ['amount' => 5000])->assertOk();
 
         $this->assertDatabaseHas('audit_logs', ['action' => 'user.role_changed', 'user_id' => $admin->id, 'subject_id' => $member->id]);
         $this->assertDatabaseHas('audit_logs', ['action' => 'wallet.deposit', 'user_id' => $member->id]);
