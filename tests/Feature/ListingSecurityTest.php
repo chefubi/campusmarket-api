@@ -13,7 +13,7 @@ class ListingSecurityTest extends TestCase
     {
         $category = $this->makeCategory();
 
-        $this->postJson('/api/listings', $this->listingPayload($category->id))->assertStatus(401);
+        $this->postJson('/api/v1/listings', $this->listingPayload($category->id))->assertStatus(401);
     }
 
     public function test_other_user_cannot_update_a_listing(): void
@@ -23,7 +23,7 @@ class ListingSecurityTest extends TestCase
         $listing = $this->makeListing($owner);
 
         $this->actingAs($attacker)
-            ->putJson("/api/listings/{$listing->id}", $this->listingPayload($listing->category_id))
+            ->putJson("/api/v1/listings/{$listing->id}", $this->listingPayload($listing->category_id))
             ->assertStatus(403);
     }
 
@@ -33,7 +33,7 @@ class ListingSecurityTest extends TestCase
         $listing = $this->makeListing($owner);
 
         $this->actingAs($owner)
-            ->putJson("/api/listings/{$listing->id}", $this->listingPayload($listing->category_id, ['price' => 9000]))
+            ->putJson("/api/v1/listings/{$listing->id}", $this->listingPayload($listing->category_id, ['price' => 9000]))
             ->assertOk()
             ->assertJsonPath('price', 9000);
     }
@@ -45,7 +45,7 @@ class ListingSecurityTest extends TestCase
         $admin = $this->makeUser(['role' => 'admin']);
         $listing = $this->makeListing($owner);
 
-        $this->actingAs($member)->deleteJson("/api/listings/{$listing->id}")->assertStatus(403);
-        $this->actingAs($admin)->deleteJson("/api/listings/{$listing->id}")->assertStatus(204);
+        $this->actingAs($member)->deleteJson("/api/v1/listings/{$listing->id}")->assertStatus(403);
+        $this->actingAs($admin)->deleteJson("/api/v1/listings/{$listing->id}")->assertStatus(204);
     }
 }

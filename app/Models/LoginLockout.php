@@ -4,9 +4,12 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Prunable;
 
 class LoginLockout extends Model
 {
+    use Prunable;
+
     const UPDATED_AT = null;
 
     protected $fillable = [
@@ -26,5 +29,11 @@ class LoginLockout extends Model
     public function scopeActive(Builder $query): Builder
     {
         return $query->whereNull('released_at')->where('blocked_until', '>', now());
+    }
+
+    // Retention rule (docs/DATA-INVENTORY.md): rows older than 30 days are deleted by `php artisan model:prune`.
+    public function prunable(): Builder
+    {
+        return static::where('created_at', '<', now()->subDays(30));
     }
 }

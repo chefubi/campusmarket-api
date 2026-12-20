@@ -1,0 +1,23 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>LAB ONLY - fake attacker page</title></head>
+<body>
+<h1>Lab: fake attacker page</h1>
+<p>Served on <b>http://localhost:8081</b> (another origin than your React app). It silently sends two forged
+requests to YOUR OWN API. Open it while you are logged in to CampusMarket in the same browser.</p>
+
+<!-- Attack 1: forged logout, a web route that uses the session cookie. Expected: 419 (page expired). -->
+<form id="f1" method="POST" action="http://localhost:8000/logout" target="hidden1"></form>
+
+<!-- Attack 2: forged deposit to the API. Expected: 401 (this origin is not a trusted frontend, no session is started). -->
+<script>
+  document.getElementById('f1').submit();
+  fetch('http://localhost:8000/api/wallet/deposit', {
+    method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+    body: JSON.stringify({ amount: 1000 })
+  }).then(r => document.getElementById('r2').textContent = 'API answered: ' + r.status)
+    .catch(e => document.getElementById('r2').textContent = 'Browser blocked the call (CORS): ' + e);
+</script>
+<iframe name="hidden1" style="width:100%;height:120px;border:1px solid #ccc"></iframe>
+<p id="r2">waiting...</p>
+</body></html>

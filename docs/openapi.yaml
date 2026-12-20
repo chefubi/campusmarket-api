@@ -1,0 +1,173 @@
+openapi: 3.0.3
+info:
+  title: CampusMarket API
+  version: "1.0.0"
+  description: >
+    Three documented endpoints of the CampusMarket API (Chapter 7). Browser clients use the session cookie
+    (Sanctum SPA mode); mobile clients use a bearer token with abilities.
+servers:
+  - url: http://localhost:8000/api/v1
+    description: Local development
+paths:
+  /listings:
+    get:
+      summary: List the listings (public)
+      operationId: listListings
+      parameters:
+        - name: q
+          in: query
+          description: Text searched in the title (max 100 characters; % and _ are searched literally).
+          schema: { type: string, maxLength: 100 }
+        - name: category_id
+          in: query
+          schema: { type: integer }
+        - name: sort
+          in: query
+          description: Allow-listed column.
+          schema: { type: string, enum: [title, price, created_at] }
+        - name: dir
+          in: query
+          schema: { type: string, enum: [asc, desc] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1 }
+        - name: per_page
+          in: query
+          description: Forced between 1 and 100 by the server (default 12).
+          schema: { type: integer, minimum: 1, maximum: 100, default: 12 }
+      responses:
+        "200":
+          description: One page of listings.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  current_page: { type: integer }
+                  last_page: { type: integer }
+                  per_page: { type: integer }
+                  total: { type: integer }
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Listing" }
+        "422":
+          description: A parameter is outside the allowed values.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ValidationError" }
+        "429":
+          description: Too many requests (60 per minute per IP address). See the Retry-After header.
+  /orders/{order}/pay:
+    post:
+      summary: Pay an order from the wallet (buyer only, browser login)
+      operationId: payOrder
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: order
+          in: path
+          required: true
+          schema: { type: integer }
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: 8 to 64 letters, digits, "-" or "_". The same key never pays twice.
+          schema: { type: string, pattern: "^[A-Za-z0-9_-]{8,64}$" }
+      responses:
+        "200":
+          description: Paid (or the stored answer of an earlier call with the same key, header Idempotent-Replay true).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  order: { $ref: "#/components/schemas/Order" }
+                  balance: { type: integer, description: "Balance of the buyer in FCFA after payment." }
+        "401": { description: "Not logged in." }
+        "403": { description: "The caller is the seller, or uses an API token." }
+        "404": { description: "The order does not exist, or belongs to other users." }
+        "409": { description: "The order or the item was already processed." }
+        "422": { description: "Not enough money, or invalid Idempotency-Key." }
+        "429": { description: "Too many requests (10 per minute)." }
+  /mobile/token:
+    post:
+      summary: Get an API token for a mobile client
+      operationId: createMobileToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password, device_name]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+                password: { type: string, maxLength: 255 }
+                device_name: { type: string, minLength: 2, maxLength: 60 }
+      responses:
+        "201":
+          description: Token created. It is shown once and expires after 7 days.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  abilities:
+                    type: array
+                    items: { type: string, enum: ["listings:read", "orders:read", "orders:create"] }
+                  expires_at: { type: string, format: date-time }
+        "422": { description: "Invalid credentials (same answer for every kind of failure), or unknown field." }
+        "429": { description: "Too many failed attempts. Try again later (Retry-After header)." }
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: laravel-session
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    Listing:
+      type: object
+      properties:
+        id: { type: integer }
+        user_id: { type: integer }
+        category_id: { type: integer }
+        title: { type: string }
+        description: { type: string }
+        price: { type: integer }
+        status: { type: string, enum: [available, sold] }
+        image_url: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        user:
+          type: object
+          properties:
+            id: { type: integer }
+            name: { type: string }
+        category:
+          type: object
+          properties:
+            id: { type: integer }
+            name: { type: string }
+    Order:
+      type: object
+      properties:
+        id: { type: integer }
+        listing_id: { type: integer }
+        buyer_id: { type: integer }
+        amount: { type: integer }
+        status: { type: string, enum: [pending, paid, completed] }
+        pickup_code: { type: string, description: "Only shown to the buyer while the order is paid." }
+        created_at: { type: string, format: date-time }
+    ValidationError:
+      type: object
+      properties:
+        message: { type: string }
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }

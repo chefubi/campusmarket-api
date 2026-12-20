@@ -28,6 +28,14 @@ class OrderPolicy
         return $this->isSeller($user, $order) ? Response::deny() : Response::denyAsNotFound();
     }
 
+    // Buyer and seller may read the order; a stranger gets 404 (he must not learn that it exists).
+    public function view(User $user, Order $order): Response
+    {
+        return ($user->id === $order->buyer_id || $this->isSeller($user, $order))
+            ? Response::allow()
+            : Response::denyAsNotFound();
+    }
+
     // The SELLER confirms the pickup. The buyer gets 403, a stranger gets 404.
     public function confirmPickup(User $user, Order $order): Response
     {

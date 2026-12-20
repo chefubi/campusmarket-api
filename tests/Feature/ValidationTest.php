@@ -29,7 +29,7 @@ class ValidationTest extends TestCase
         $category = $this->makeCategory();
 
         $this->actingAs($user)
-            ->postJson('/api/listings', $this->listingPayload($category->id, ['is_admin' => true]))
+            ->postJson('/api/v1/listings', $this->listingPayload($category->id, ['is_admin' => true]))
             ->assertStatus(422)
             ->assertJsonValidationErrors('is_admin');
     }
@@ -41,7 +41,7 @@ class ValidationTest extends TestCase
 
         foreach ([-5, 0, 50, 6000000] as $price) {
             $this->actingAs($user)
-                ->postJson('/api/listings', $this->listingPayload($category->id, ['price' => $price]))
+                ->postJson('/api/v1/listings', $this->listingPayload($category->id, ['price' => $price]))
                 ->assertStatus(422)
                 ->assertJsonValidationErrors('price');
         }
@@ -53,7 +53,7 @@ class ValidationTest extends TestCase
         $category = $this->makeCategory();
 
         $this->actingAs($user)
-            ->postJson('/api/listings', $this->listingPayload($category->id, ['title' => "Lap\x07top"]))
+            ->postJson('/api/v1/listings', $this->listingPayload($category->id, ['title' => "Lap\x07top"]))
             ->assertStatus(422)
             ->assertJsonValidationErrors('title');
     }
@@ -67,7 +67,7 @@ class ValidationTest extends TestCase
         }
 
         $this->actingAs($seller)
-            ->postJson('/api/listings', $this->listingPayload($category->id))
+            ->postJson('/api/v1/listings', $this->listingPayload($category->id))
             ->assertStatus(422)
             ->assertJsonValidationErrors('title');
     }
@@ -78,7 +78,7 @@ class ValidationTest extends TestCase
         $listing = $this->makeListing($owner, ['status' => 'sold']);
 
         $this->actingAs($owner)
-            ->putJson("/api/listings/{$listing->id}", $this->listingPayload($listing->category_id))
+            ->putJson("/api/v1/listings/{$listing->id}", $this->listingPayload($listing->category_id))
             ->assertStatus(422);
     }
 
@@ -88,10 +88,10 @@ class ValidationTest extends TestCase
         $listing = $this->makeListing($this->makeUser());
 
         for ($i = 0; $i < 10; $i++) {
-            $this->actingAs($user)->postJson("/api/listings/{$listing->id}/comments", ['body' => "Comment {$i}"])->assertStatus(201);
+            $this->actingAs($user)->postJson("/api/v1/listings/{$listing->id}/comments", ['body' => "Comment {$i}"])->assertStatus(201);
         }
 
-        $this->actingAs($user)->postJson("/api/listings/{$listing->id}/comments", ['body' => 'One too many'])->assertStatus(422);
+        $this->actingAs($user)->postJson("/api/v1/listings/{$listing->id}/comments", ['body' => 'One too many'])->assertStatus(422);
     }
 
     public function test_registration_refuses_unknown_fields_weak_passwords_and_bad_phones(): void
@@ -118,7 +118,7 @@ class ValidationTest extends TestCase
         $owner = $this->makeUser(['phone' => '670000000']);
         $listing = $this->makeListing($owner);
 
-        $this->getJson("/api/listings/{$listing->id}")
+        $this->getJson("/api/v1/listings/{$listing->id}")
             ->assertOk()
             ->assertJsonPath('user.name', $owner->name)
             ->assertJsonMissingPath('user.email')
@@ -134,8 +134,8 @@ class ValidationTest extends TestCase
         $this->makeListing($seller, ['category_id' => $category->id, 'title' => 'Desk lamp']);
         $this->makeListing($seller, ['category_id' => $category->id, 'title' => '100% cotton shirt']);
 
-        $this->getJson('/api/listings?q=%25')->assertOk()->assertJsonCount(1, 'data');
-        $this->getJson('/api/listings?q=' . str_repeat('a', 101))->assertStatus(422);
-        $this->getJson('/api/listings?category_id=999999')->assertStatus(422);
+        $this->getJson('/api/v1/listings?q=%25')->assertOk()->assertJsonCount(1, 'data');
+        $this->getJson('/api/v1/listings?q=' . str_repeat('a', 101))->assertStatus(422);
+        $this->getJson('/api/v1/listings?category_id=999999')->assertStatus(422);
     }
 }

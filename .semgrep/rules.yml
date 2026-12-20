@@ -1,0 +1,40 @@
+rules:
+  - id: raw-sql-concatenation
+    languages: [php]
+    severity: ERROR
+    message: >
+      Raw SQL built with string concatenation or interpolation. Use bindings (?) or the query builder.
+    pattern-either:
+      - pattern: DB::select($A . $B, ...)
+      - pattern: DB::statement($A . $B, ...)
+      - pattern: $Q->whereRaw($A . $B, ...)
+      - pattern: $Q->orderByRaw($A . $B, ...)
+      - pattern: $Q->selectRaw($A . $B, ...)
+      - pattern: DB::raw($A . $B)
+
+  - id: raw-sql-interpolated-string
+    languages: [php]
+    severity: ERROR
+    message: Raw SQL with a variable interpolated inside the string. Use bindings.
+    pattern-either:
+      - pattern: DB::select("...$X...", ...)
+      - pattern: $Q->whereRaw("...$X...", ...)
+      - pattern: $Q->orderByRaw("...$X...", ...)
+
+  - id: php-unserialize
+    languages: [php]
+    severity: ERROR
+    message: unserialize() on data that may be user-controlled allows object injection. Use json_decode().
+    pattern: unserialize(...)
+
+  - id: php-shell-execution
+    languages: [php]
+    severity: ERROR
+    message: Shell execution. CampusMarket never needs a shell; use PHP functions instead.
+    pattern-either:
+      - pattern: exec(...)
+      - pattern: shell_exec(...)
+      - pattern: system(...)
+      - pattern: passthru(...)
+      - pattern: proc_open(...)
+      - pattern: popen(...)

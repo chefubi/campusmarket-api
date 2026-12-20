@@ -5,8 +5,10 @@ namespace App\Http\Controllers;
 use App\Http\Requests\PickupRequest;
 use App\Http\Requests\StoreOrderRequest;
 use App\Http\Resources\OrderResource;
+use App\Models\IdempotencyKey;
 use App\Models\Listing;
 use App\Models\Order;
+use App\Models\Wallet;
 use App\Models\WalletTransaction;
 use App\Support\Audit;
 use App\Support\PickupCode;
@@ -24,6 +26,7 @@ class OrderController extends Controller
             Order::where('buyer_id', $request->user()->id)
                 ->with('listing.user:id,name')
                 ->latest()
+                ->limit($this->limit($request))
                 ->get()
         );
     }
@@ -36,6 +39,7 @@ class OrderController extends Controller
             Order::whereHas('listing', fn ($q) => $q->where('user_id', $request->user()->id))
                 ->with(['listing', 'buyer:id,name'])
                 ->latest()
+                ->limit($this->limit($request))
                 ->get()
         );
     }
@@ -58,50 +62,103 @@ class OrderController extends Controller
         return (new OrderResource($order->load('listing.user:id,name')))->response()->setStatusCode(201);
     }
 
+    // POST /api/orders/{order}/pay
+    // Chapter 6: check and use happen inside ONE transaction, on LOCKED rows, so 20 simultaneous
+    // requests cannot spend the same money twice. A repeated request is harmless (idempotent).
     public function pay(Request $request, Order $order)
     {
-        $buyer = $request->user();
-
         Gate::authorize('pay', $order);   // buyer only: seller -> 403, stranger -> 404
-        abort_if($order->status !== 'pending', 422, 'This order is not waiting for payment.');
 
-        $buyerWallet = $buyer->wallet;
-        abort_if($buyerWallet->balance < $order->amount, 422, 'Not enough money in your wallet.');
+        $buyer = $request->user();
+        $key = $request->header('Idempotency-Key');
 
-        $listing = $order->listing;
-        $sellerWallet = $listing->user->wallet;
+        if ($key !== null && ! preg_match('/^[A-Za-z0-9_\-]{8,64}$/', $key)) {
+            abort(422, 'Idempotency-Key must be 8 to 64 letters, digits, - or _.');
+        }
 
-        // Chapter 6 fixes the race condition in this block.
-        DB::transaction(function () use ($order, $listing, $buyerWallet, $sellerWallet) {
-            $buyerWallet->decrement('balance', $order->amount);
-            $sellerWallet->increment('balance', $order->amount);
+        $outcome = DB::transaction(function () use ($order, $buyer, $key) {
+            // 1. Lock the order. A second request for the same order WAITS here until we commit.
+            $locked = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+
+            // 2. Same key already used by this user? Replay: no second payment.
+            if ($key !== null) {
+                $seen = IdempotencyKey::where('user_id', $buyer->id)->where('key', $key)->first();
+                if ($seen) {
+                    abort_unless($seen->route === 'orders.pay:' . $locked->id, 422, 'This Idempotency-Key was used for another request.');
+
+                    return ['replay' => true];
+                }
+            }
+
+            // 3. Check AGAIN, now that we hold the lock (this is what removes the race).
+            if ($locked->status !== 'pending') {
+                abort(409, 'Order already processed.');
+            }
+
+            // 4. Lock the item: two buyers cannot both buy the last one.
+            $listing = Listing::whereKey($locked->listing_id)->lockForUpdate()->firstOrFail();
+            if ($listing->status !== 'available') {
+                abort(409, 'This item has already been sold.');
+            }
+
+            // 5. Lock both wallets, always in the same order (lowest id first): no deadlock.
+            $wallets = Wallet::whereIn('user_id', [$buyer->id, $listing->user_id])
+                ->orderBy('id')->lockForUpdate()->get()->keyBy('user_id');
+            $buyerWallet = $wallets->get($buyer->id);
+            $sellerWallet = $wallets->get($listing->user_id);
+            abort_if(! $buyerWallet || ! $sellerWallet, 422, 'Wallet not found.');
+
+            if ($buyerWallet->balance < $locked->amount) {
+                abort(422, 'Not enough money in your wallet.');
+            }
+
+            // 6. Use.
+            $buyerWallet->decrement('balance', $locked->amount);
+            $sellerWallet->increment('balance', $locked->amount);
 
             WalletTransaction::create([
                 'wallet_id'   => $buyerWallet->id,
                 'type'        => 'payment',
-                'amount'      => -$order->amount,
+                'amount'      => -$locked->amount,
                 'description' => 'Paid for: ' . $listing->title,
-                'order_id'    => $order->id,
+                'order_id'    => $locked->id,
             ]);
             WalletTransaction::create([
                 'wallet_id'   => $sellerWallet->id,
                 'type'        => 'sale',
-                'amount'      => $order->amount,
+                'amount'      => $locked->amount,
                 'description' => 'Sold: ' . $listing->title,
-                'order_id'    => $order->id,
+                'order_id'    => $locked->id,
             ]);
 
-            $order->update(['status' => 'paid']);
+            $locked->update(['status' => 'paid']);
             $listing->status = 'sold';
             $listing->save();
+
+            if ($key !== null) {
+                IdempotencyKey::create([
+                    'user_id'     => $buyer->id,
+                    'key'         => $key,
+                    'route'       => 'orders.pay:' . $locked->id,
+                    'status_code' => 200,
+                    'response'    => ['order_id' => $locked->id],
+                ]);
+            }
+
+            return ['replay' => false];
         });
 
-        Audit::log('order.paid', $buyer, $order, ['amount' => $order->amount]);
+        if (! $outcome['replay']) {
+            Audit::log('order.paid', $buyer, $order, ['amount' => $order->amount]);
+        }
 
-        return [
+        // The answer is built from the database, so a replay shows the same result as the first call.
+        $response = response()->json([
             'order'   => (new OrderResource($order->fresh()->load('listing.user:id,name')))->resolve(),
-            'balance' => (int) $buyerWallet->fresh()->balance,
-        ];
+            'balance' => (int) $buyer->wallet()->value('balance'),
+        ]);
+
+        return $outcome['replay'] ? $response->header('Idempotent-Replay', 'true') : $response;
     }
 
     // POST /api/orders/{order}/pickup {code} : the SELLER types the code the buyer shows him.
@@ -121,5 +178,19 @@ class OrderController extends Controller
         Audit::log('order.pickup_confirmed', $request->user(), $order);
 
         return new OrderResource($order->load(['listing', 'buyer:id,name']));
+    }
+
+    // GET /api/v1/orders/{order} : buyer or seller only (a stranger gets 404)
+    public function show(Order $order)
+    {
+        Gate::authorize('view', $order);
+
+        return new OrderResource($order->load(['listing.user:id,name', 'buyer:id,name']));
+    }
+
+    // per_page, forced between 1 and 100 (default 50): nobody can ask for every order of the school.
+    private function limit(Request $request): int
+    {
+        return min(max((int) $request->query('per_page', 50), 1), 100);
     }
 }

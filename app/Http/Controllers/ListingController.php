@@ -9,9 +9,11 @@ use App\Models\Listing;
 use App\Support\Audit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use App\Support\SsrfException;
+use App\Support\SsrfGuard;
 
 class ListingController extends Controller
 {
@@ -24,9 +26,13 @@ class ListingController extends Controller
             'q'           => ['nullable', 'string', 'max:100'],
             'category_id' => ['nullable', 'integer', 'exists:categories,id'],
             'page'        => ['nullable', 'integer', 'min:1'],
+            'per_page'    => ['nullable', 'integer'],
+            // Column names cannot be bound as parameters, so they come from an allow-list.
+            'sort'        => ['nullable', 'string', 'in:title,price,created_at'],
+            'dir'         => ['nullable', 'string', 'in:asc,desc'],
         ]);
 
-        $query = Listing::with(['user:id,name', 'category:id,name'])->latest();
+        $query = Listing::with(['user:id,name', 'category:id,name']);
 
         if (! empty($filters['q'])) {
             // % and _ typed by the user are searched literally, not used as wildcards.
@@ -38,7 +44,13 @@ class ListingController extends Controller
             $query->where('category_id', $filters['category_id']);
         }
 
-        $page = $query->paginate(12);
+        // Safe: the column comes from the allow-list validated above, never from raw user text.
+        $query->orderBy($filters['sort'] ?? 'created_at', $filters['dir'] ?? 'desc')->orderByDesc('id');
+
+        // per_page is forced between 1 and 100: per_page=100000 can never return the whole table.
+        $perPage = min(max((int) ($filters['per_page'] ?? 12), 1), 100);
+
+        $page = $query->paginate($perPage);
         $page->through(fn ($listing) => (new ListingResource($listing))->resolve());
 
         return $page;   // JSON keeps the same shape: data, last_page, ...
@@ -102,13 +114,17 @@ class ListingController extends Controller
         }
 
         if ($request->filled('image_url')) {
-            // Chapter 7 will restrict which addresses the server may call (SSRF protection).
-            $response = Http::timeout(5)->get($request->input('image_url'));
-            if ($response->successful()) {
-                $path = 'listings/' . Str::random(40) . '.jpg';
-                Storage::disk('public')->put($path, $response->body());
-                return $path;
+            // Chapter 7: SSRF guard (https only, public addresses only, no redirects, size and type limits).
+            try {
+                [$bytes, $extension] = app(SsrfGuard::class)->fetchImage($request->input('image_url'));
+            } catch (SsrfException $e) {
+                throw ValidationException::withMessages(['image_url' => $e->getMessage()]);
             }
+
+            $path = 'listings/' . Str::random(40) . '.' . $extension;
+            Storage::disk('public')->put($path, $bytes);
+
+            return $path;
         }
 
         return null;
